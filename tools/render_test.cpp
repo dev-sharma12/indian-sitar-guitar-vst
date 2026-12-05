@@ -85,6 +85,14 @@ int main (int argc, char** argv)
     engine.setParams (p);
     engine.prepare (sr);
 
+    // Let the engine listen to 0.3 s of silence first, like a plugin that has
+    // just been loaded (picks are ignored during its warm-up).
+    const int64_t warm = (int64_t) (0.3 * sr);
+    {
+        std::vector<float> z ((size_t) warm, 0.0f), zl (z.size()), zr (z.size());
+        engine.process (z.data(), zl.data(), zr.data(), (int) z.size());
+    }
+
     std::vector<float> l (guitar.size()), r (guitar.size());
     const float notes[] = { 138.6f, 207.7f, 277.2f, 311.1f, 349.2f, 277.2f };
     // Small blocks so the pluck time is measured precisely.
@@ -100,9 +108,10 @@ int main (int argc, char** argv)
         if (engine.getLastPluckSample() != lastSeenPluck)
         {
             lastSeenPluck = engine.getLastPluckSample();
-            const double noteStart = std::round (lastSeenPluck / (0.8 * sr)) * 0.8 * sr;
-            const double ms = (lastSeenPluck - noteStart) * 1000.0 / sr;
-            std::printf ("pluck at %.3f s, %.1f ms after the pick\n", lastSeenPluck / (double) sr, ms);
+            const int64_t rel = lastSeenPluck - warm;
+            const double noteStart = std::round (rel / (0.8 * sr)) * 0.8 * sr;
+            const double ms = (rel - noteStart) * 1000.0 / sr;
+            std::printf ("pluck at %.3f s, %.1f ms after the pick\n", rel / (double) sr, ms);
             if (ms > 6.0) ++latencyFails;
         }
 
@@ -200,6 +209,10 @@ int main (int argc, char** argv)
         sitar::SitarEngine snapEngine;
         snapEngine.setParams (sp);
         snapEngine.prepare (sr);
+        {
+            std::vector<float> z ((size_t) (0.3 * sr), 0.0f), zl (z.size()), zr (z.size());
+            snapEngine.process (z.data(), zl.data(), zr.data(), (int) z.size());
+        }
         auto oneNote = makeGuitar (sr, 0.5f, { 300.0f });
         std::vector<float> a (oneNote.size()), b (oneNote.size());
         snapEngine.process (oneNote.data(), a.data(), b.data(), (int) oneNote.size());

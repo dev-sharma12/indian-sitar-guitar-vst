@@ -68,3 +68,11 @@ target_include_directories(jawari_render PRIVATE Source)
 add_executable(jawari_classic_render classic/tools/render_test.cpp
     classic/Source/dsp/SitarEngine.cpp classic/Source/dsp/PitchTracker.cpp)
 target_include_directories(jawari_classic_render PRIVATE classic/Source)
+
+# Ghost-note test (noise must never play notes), for both plugins.
+add_executable(jawari_noise_test tools/noise_test.cpp Source/dsp/SitarEngine.cpp Source/dsp/PitchTracker.cpp)
+target_include_directories(jawari_noise_test PRIVATE Source)
+
+add_executable(jawari_classic_noise_test tools/noise_test.cpp
+    classic/Source/dsp/SitarEngine.cpp classic/Source/dsp/PitchTracker.cpp)
+target_include_directories(jawari_classic_noise_test PRIVATE classic/Source)

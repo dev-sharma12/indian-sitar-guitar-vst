@@ -101,7 +101,7 @@ private:
     void retune();
     void updateBody();
     float effectVoice (float x);
-    float synthVoice (float x);
+    float synthVoice (float x, float raw);
 
     double sr = 44100.0;
     Params params;
@@ -114,6 +114,7 @@ private:
     float gateAtk = 0, gateRel = 0, gainOpen = 0, gainClose = 0;
     float gateThr = 0.0f;
     bool gateOff = false;
+    bool gateOpen = false;
 
     // effect mode
     Biquad preHighpass;
@@ -125,8 +126,17 @@ private:
     PitchTracker tracker;
     SitarString string;
     Biquad onsetHighpass;
-    float fastEnv = 0.0f, slowEnv = 0.0f;
-    float fastAtk = 0, fastRel = 0, slowAtk = 0, slowRel = 0;
+    // Pick detector: short- vs long-term energy of the high-passed input,
+    // plus a learned background-noise level. Steady noise and hum give a
+    // short/long ratio near 1, so they can never look like a pick.
+    float shortE = 0.0f, longE = 0.0f, floorE = 1.0e-10f;
+    float kShort = 0, kLong = 0, kFloorDown = 0, kFloorUp = 0;
+    bool armed = true;
+    // A pluck is 'verified' once a real pitch shows up; if none does, the
+    // trigger was not a note and the string is stopped.
+    bool verified = false;
+    int verifyAge = 0, verifyLen = 0;
+    int64_t warmupLen = 0;
     bool pending = false, noteOn = false, attacking = false;
     int pendingAge = 0, sinceOnset = 1 << 30, attackAge = 0;
     int pluckDelay = 0, maxWait = 0, minGap = 0, attackLen = 0, snapStart = 0;

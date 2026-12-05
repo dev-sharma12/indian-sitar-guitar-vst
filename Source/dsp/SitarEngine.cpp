@@ -128,10 +128,12 @@ void SitarEngine::prepare (double sampleRate)
     gainClose = envCoeff (80.0, sr);
     sweepAtk  = envCoeff (2.0, sr);
     sweepRel  = envCoeff (350.0, sr);
-    fastAtk   = envCoeff (0.3, sr);
-    fastRel   = envCoeff (15.0, sr);
-    slowAtk   = envCoeff (40.0, sr);
-    slowRel   = envCoeff (300.0, sr);
+    kShort     = envCoeff (4.0, sr);
+    kLong      = envCoeff (150.0, sr);
+    kFloorDown = envCoeff (50.0, sr);
+    kFloorUp   = envCoeff (4000.0, sr);
+    verifyLen  = (int) (0.150 * sr);
+    warmupLen  = (int64_t) (0.250 * sr);
     smoothCoeff = envCoeff (20.0, sr);
     dcCoeff = (float) std::exp (-2.0 * pi * 20.0 / sr);
 
@@ -166,7 +168,11 @@ void SitarEngine::prepare (double sampleRate)
 
 void SitarEngine::reset()
 {
-    gateEnv = gateGain = sweepEnv = fastEnv = slowEnv = 0.0f;
+    gateEnv = gateGain = sweepEnv = shortE = longE = 0.0f;
+    floorE = 1.0e-10f;
+    armed = true;
+    gateOpen = verified = false;
+    verifyAge = 0;
     dcX = dcY = 0.0f;
     pending = noteOn = attacking = false;
     pendingAge = attackAge = 0;
@@ -296,16 +302,38 @@ float SitarEngine::effectVoice (float x)
     return x + smJaw * (jawOut - x);
 }
 
-float SitarEngine::synthVoice (float x)
+float SitarEngine::synthVoice (float x, float raw)
 {
-    // ---- pick detection: a sudden rise of the high-passed signal ------------
-    const float ho = std::abs (onsetHighpass.process (x));
-    follow (fastEnv, ho, fastAtk, fastRel);
-    follow (slowEnv, ho, slowAtk, slowRel);
+    // ---- pick detection ---------------------------------------------------
+    // Works on the input before the gate, so the gate opening and closing
+    // can't look like picks. A pick is a sudden energy jump (short-term
+    // energy 6x the long-term average) that also stands well above the
+    // learned noise floor and above the gate threshold.
+    const float hp = onsetHighpass.process (raw);
+    const float e = hp * hp;
+    shortE += kShort * (e - shortE);
+    longE  += kLong  * (e - longE);
+    // Noise floor: drops quickly to any quieter level, rises slowly, and only
+    // learns while no note is sounding (so your own notes never raise it).
+    // For the first 250 ms after the plugin starts it only listens: the
+    // noise floor learns quickly and no picks are accepted, so the sound
+    // appearing out of silence is not mistaken for a pick.
+    const bool warmingUp = sampleCount < warmupLen;
+    if (longE < floorE)              floorE += kFloorDown * (longE - floorE);
+    else if (warmingUp)              floorE += kFloorDown * (longE - floorE);
+    else if (! noteOn)               floorE += kFloorUp * (longE - floorE);
 
-    const float floorLevel = std::max (gateOff ? 0.0f : gateThr, 0.002f);
-    if (++sinceOnset > minGap && fastEnv > 2.2f * slowEnv + 1.0e-4f && fastEnv > floorLevel)
+    constexpr float minPickE = 1.0e-6f; // -60 dBFS after the high-pass
+    const float gateE = gateOff ? 0.0f : gateThr * gateThr;
+    const bool jump = shortE > 6.0f * longE;
+    if (! armed && shortE < 2.5f * longE)
+        armed = true; // the last pick has settled
+
+    ++sinceOnset;
+    if (! warmingUp && armed && jump && sinceOnset > minGap
+        && shortE > 25.0f * floorE && shortE > minPickE && shortE > gateE)
     {
+        armed = false;
         pending = true;
         pendingAge = 0;
         onsetPeak = 0.0f;
@@ -313,7 +341,7 @@ float SitarEngine::synthVoice (float x)
     }
 
     // ---- pitch -----------------------------------------------------------------
-    const bool fresh = tracker.push (x);
+    const bool fresh = tracker.push (raw);
     const float octaveMul = std::pow (2.0f, (float) std::clamp (params.octave, -1, 1));
     const float detected = tracker.getFrequency();
     const bool inRange = detected > 60.0f && detected < 1400.0f;
@@ -354,6 +382,8 @@ float SitarEngine::synthVoice (float x)
                 attacking = true;
                 attackAge = 0;
                 tracker.setFastMode (true);
+                verified = false;
+                verifyAge = 0;
                 noteLevel = std::max (gateEnv, 1.0e-4f);
             }
         }
@@ -371,7 +401,7 @@ float SitarEngine::synthVoice (float x)
             string.setFrequency (playedHz, true);
         }
     }
-    else if (noteOn && confident)
+    else if (noteOn && confident && longE > 10.0f * floorE)
     {
         // Bends and slides glide the string (meend). Ignore octave errors.
         const float ratio = target / std::max (playedHz, 1.0f);
@@ -382,8 +412,20 @@ float SitarEngine::synthVoice (float x)
         }
     }
 
+    if (noteOn && ! verified)
+    {
+        ++verifyAge;
+        if (confident || (attacking && roughlyKnown && attackAge >= snapStart))
+            verified = true;
+    }
+
     // ---- muting the guitar damps the sitar string -----------------------------
-    if (noteOn && ! pending && ! attacking && (gateEnv < noteLevel * 0.03f || gateGain < 0.05f))
+    // Also stopped when the guitar has sunk back into the background noise,
+    // or when a trigger never produced a real pitch (not a note).
+    const bool sunkIntoNoise = longE < 3.0f * floorE;
+    const bool notANote = ! verified && verifyAge > verifyLen;
+    if (noteOn && ! pending && ! attacking
+        && (gateEnv < noteLevel * 0.03f || gateGain < 0.05f || sunkIntoNoise || notANote))
     {
         string.release();
         noteOn = false;
@@ -481,13 +523,18 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
 
         // ---- noise gate -----------------------------------------------------
         follow (gateEnv, std::abs (x), gateAtk, gateRel);
-        const float gateTarget = (gateOff || gateEnv > gateThr) ? 1.0f : 0.0f;
+        const float raw = x;
+        // Hysteresis: opens above the threshold, closes 6 dB below it, so it
+        // can't flicker on noise sitting right at the threshold.
+        if (gateEnv > gateThr) gateOpen = true;
+        else if (gateEnv < 0.5f * gateThr) gateOpen = false;
+        const float gateTarget = (gateOff || gateOpen) ? 1.0f : 0.0f;
         gateGain += (gateTarget > gateGain ? gainOpen : gainClose) * (gateTarget - gateGain);
         x *= gateGain;
 
         const float dry = x;
 
-        float core = synth ? synthVoice (x) : effectVoice (x);
+        float core = synth ? synthVoice (x, raw) : effectVoice (x);
 
         // ---- gourd body ----------------------------------------------------
         for (auto& eq : bodyEq)
