@@ -8,6 +8,7 @@
 #include "dsp/PitchTracker.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -41,16 +42,16 @@ static void writeWav (const std::string& path, const std::vector<float>& l, cons
 }
 
 // A plucked "guitar" phrase: a few notes of a C# major-ish line.
-static std::vector<float> makeGuitar (int sr, float seconds)
+static std::vector<float> makeGuitar (int sr, float seconds,
+    std::vector<float> notes = { 138.6f, 207.7f, 277.2f, 311.1f, 349.2f, 277.2f })
 {
     std::vector<float> out ((size_t) (sr * seconds), 0.0f);
     std::mt19937 rng (1);
     std::uniform_real_distribution<float> noise (-1.0f, 1.0f);
 
-    const float notes[] = { 138.6f, 207.7f, 277.2f, 311.1f, 349.2f, 277.2f };
     const float spacing = 0.8f;
 
-    for (int n = 0; n < 6; ++n)
+    for (int n = 0; n < (int) notes.size(); ++n)
     {
         const int period = (int) (sr / notes[n]);
         std::vector<float> line ((size_t) period);
@@ -189,6 +190,79 @@ int main (int argc, char** argv)
         std::printf ("FAIL: buzz does not decay\n");
         return 1;
     }
+    // ---- Pro features -------------------------------------------------------
+    {
+        // Snap to raga: 300 Hz played, Bilawal on C# -> nearest scale note D#4.
+        sitar::Params sp;
+        sp.snapToRaga = true;
+        sp.key = 1;
+        sp.raga = 0;
+        sitar::SitarEngine snapEngine;
+        snapEngine.setParams (sp);
+        snapEngine.prepare (sr);
+        auto oneNote = makeGuitar (sr, 0.5f, { 300.0f });
+        std::vector<float> a (oneNote.size()), b (oneNote.size());
+        snapEngine.process (oneNote.data(), a.data(), b.data(), (int) oneNote.size());
+        const float got = snapEngine.getPlayedFrequency();
+        std::printf ("snap: played 300 Hz, string at %.1f Hz (expected 311.1)\n", got);
+        if (std::fabs (1200.0f * std::log2 (got / 311.13f)) > 5.0f)
+        {
+            std::printf ("FAIL: raga snap\n");
+            return 1;
+        }
+    }
+    {
+        // Everything on, including tanpura and room; check output and CPU.
+        sitar::Params fp;
+        fp.tanpura = 0.6f;
+        fp.space = 0.4f;
+        fp.chikari = 0.5f;
+        fp.droneLevel = 0.3f;
+        sitar::SitarEngine full;
+        full.setParams (fp);
+        full.prepare (sr);
+        std::vector<float> a (guitar.size()), b (guitar.size());
+        const auto t0 = std::chrono::steady_clock::now();
+        for (size_t pos = 0; pos < guitar.size(); pos += 256)
+        {
+            const int n = (int) std::min<size_t> (256, guitar.size() - pos);
+            full.process (guitar.data() + pos, a.data() + pos, b.data() + pos, n);
+        }
+        const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        const double audio = (double) guitar.size() / sr;
+        std::printf ("full features: %.1f%% of one CPU core\n", 100.0 * secs / audio);
+
+        float fpeak = 0.0f;
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            if (! std::isfinite (a[i]) || ! std::isfinite (b[i]))
+            {
+                std::printf ("FAIL: non-finite sample with all features\n");
+                return 1;
+            }
+            fpeak = std::fmax (fpeak, std::fabs (a[i]));
+        }
+        writeWav (dir + "/sitar_pro_full.wav", a, b, sr);
+
+        // Tanpura alone, with no guitar input, must still play.
+        sitar::Params tp;
+        tp.tanpura = 0.7f;
+        sitar::SitarEngine tanpuraOnly;
+        tanpuraOnly.setParams (tp);
+        tanpuraOnly.prepare (sr);
+        std::vector<float> silence ((size_t) (sr * 6), 0.0f), ta (silence.size()), tb (silence.size());
+        tanpuraOnly.process (silence.data(), ta.data(), tb.data(), (int) silence.size());
+        double te = 0.0;
+        for (float v : ta) te += (double) v * v;
+        std::printf ("tanpura alone rms=%.4f, full peak=%.3f\n", std::sqrt (te / ta.size()), fpeak);
+        writeWav (dir + "/tanpura.wav", ta, tb, sr);
+        if (te / ta.size() < 1e-6)
+        {
+            std::printf ("FAIL: tanpura silent\n");
+            return 1;
+        }
+    }
+
     std::printf ("OK\n");
     return 0;
 }

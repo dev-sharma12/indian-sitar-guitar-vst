@@ -59,29 +59,68 @@ JawariEditor::JawariEditor (JawariProcessor& p)
 {
     setLookAndFeel (&lnf);
 
-    addKnob (input,  ParamIDs::inputGain,  "Input");
-    addKnob (gate,   ParamIDs::gate,       "Gate");
-    addKnob (jawari, ParamIDs::jawari,     "Jawari");
-    addKnob (tone,   ParamIDs::jawariTone, "Tone");
-    addKnob (body,   ParamIDs::body,       "Body");
-    addKnob (sustain, ParamIDs::sustain,   "Sustain");
-    addKnob (symp,   ParamIDs::symp,       "Taraf");
-    addKnob (ring,   ParamIDs::sympDecay,  "Ring");
-    addKnob (drone,  ParamIDs::drone,      "Drone");
-    addKnob (width,  ParamIDs::width,      "Width");
-    addKnob (mix,    ParamIDs::mix,        "Mix");
-    addKnob (output, ParamIDs::outputGain, "Output");
+    addKnob (jawari,  ParamIDs::jawari,     "Jawari");
+    addKnob (tone,    ParamIDs::jawariTone, "Tone");
+    addKnob (sustain, ParamIDs::sustain,    "Sustain");
+    addKnob (meend,   ParamIDs::meend,      "Meend");
 
-    addChoice (mode,   ParamIDs::mode,   "Mode");
-    addChoice (octave, ParamIDs::octave, "Octave");
-    addChoice (key,    ParamIDs::key,    "Sa (key)");
-    addChoice (raga,   ParamIDs::raga,   "Raga");
+    addKnob (symp,    ParamIDs::symp,       "Taraf");
+    addKnob (ring,    ParamIDs::sympDecay,  "Ring");
+    addKnob (chikari, ParamIDs::chikari,    "Chikari");
+    addKnob (drone,   ParamIDs::drone,      "Drone");
 
-    setSize (760, 400);
+    addKnob (body,    ParamIDs::body,       "Body");
+    addKnob (gourd,   ParamIDs::gourd,      "Gourd");
+    addKnob (space,   ParamIDs::space,      "Space");
+    addKnob (width,   ParamIDs::width,      "Width");
+
+    addKnob (tanpura,      ParamIDs::tanpura,      "Level");
+    addKnob (tanpuraCycle, ParamIDs::tanpuraCycle, "Speed");
+
+    addKnob (input,   ParamIDs::inputGain,  "Input");
+    addKnob (gate,    ParamIDs::gate,       "Gate");
+    addKnob (mix,     ParamIDs::mix,        "Mix");
+    addKnob (output,  ParamIDs::outputGain, "Output");
+
+    addChoice (mode,      ParamIDs::mode,      "Mode");
+    addChoice (pitchMode, ParamIDs::pitchMode, "Pitch");
+    addChoice (octave,    ParamIDs::octave,    "Octave");
+    addChoice (key,       ParamIDs::key,       "Sa");
+    addChoice (raga,      ParamIDs::raga,      "Raga");
+
+    sections = {
+        { "MAIN STRING",       { &jawari, &tone, &sustain, &meend }, {} },
+        { "SYMPATHETIC & DRONE", { &symp, &ring, &chikari, &drone }, {} },
+        { "BODY & ROOM",       { &body, &gourd, &space, &width }, {} },
+        { "TANPURA",           { &tanpura, &tanpuraCycle }, {} },
+        { "IN / OUT",          { &input, &gate, &mix, &output }, {} },
+    };
+
+    // One-tap sounds: a button per preset (the same presets the host lists).
+    for (int i = 0; i < processor.getNumPrograms(); ++i)
+    {
+        auto* b = presetButtons.add (new juce::TextButton (processor.getProgramName (i)));
+        b->setColour (juce::TextButton::buttonColourId, Colours::panel);
+        b->setColour (juce::TextButton::buttonOnColourId, Colours::brass);
+        b->setColour (juce::TextButton::textColourOffId, Colours::text);
+        b->setColour (juce::TextButton::textColourOnId, Colours::background);
+        b->setClickingTogglesState (false);
+        b->onClick = [this, i]
+        {
+            processor.setCurrentProgram (i);
+            updatePresetButtons();
+        };
+        addAndMakeVisible (b);
+    }
+    updatePresetButtons();
+
+    setSize (940, 620);
+    startTimerHz (20);
 }
 
 JawariEditor::~JawariEditor()
 {
+    stopTimer();
     setLookAndFeel (nullptr);
 }
 
@@ -109,53 +148,136 @@ void JawariEditor::addChoice (Choice& c, const char* paramId, const juce::String
     c.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processor.apvts, paramId, c.box);
 }
 
+void JawariEditor::timerCallback()
+{
+    // Show the note being played as sargam (relative to Sa) and as a note name.
+    const float hz = processor.getDisplayFrequency();
+    juce::String text = "-", detail;
+
+    if (hz > 0.0f)
+    {
+        static const char* sargam[12]  = { "Sa", "re", "Re", "ga", "Ga", "Ma", "Ma'", "Pa", "dha", "Dha", "ni", "Ni" };
+        static const char* western[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+
+        const float midi = 69.0f + 12.0f * std::log2 (hz / 440.0f);
+        const int nearest = juce::roundToInt (midi);
+        const int cents = juce::roundToInt ((midi - (float) nearest) * 100.0f);
+        const int keyIndex = (int) processor.apvts.getRawParameterValue (ParamIDs::key)->load();
+        const int fromSa = ((nearest - keyIndex) % 12 + 12) % 12;
+
+        text = sargam[fromSa];
+        detail = juce::String (western[(nearest % 12 + 12) % 12]) + juce::String (nearest / 12 - 1)
+               + "  " + (cents >= 0 ? "+" : "") + juce::String (cents) + " c";
+    }
+
+    if (text != noteText || detail != noteDetail)
+    {
+        noteText = text;
+        noteDetail = detail;
+        repaint (getWidth() - 200, 0, 200, 96);
+    }
+
+    if (shownProgram != processor.getCurrentProgram())
+        updatePresetButtons();
+}
+
+void JawariEditor::updatePresetButtons()
+{
+    shownProgram = processor.getCurrentProgram();
+    for (int i = 0; i < presetButtons.size(); ++i)
+        presetButtons[i]->setToggleState (i == shownProgram, juce::dontSendNotification);
+}
+
 void JawariEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
 
     g.setColour (Colours::brass);
     g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
-    g.drawText ("JAWARI", 20, 12, 300, 32, juce::Justification::centredLeft);
+    g.drawText ("JAWARI PRO", 20, 10, 220, 34, juce::Justification::centredLeft);
 
     g.setColour (Colours::dim);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText ("guitar in, sitar out", 140, 18, 300, 24, juce::Justification::centredLeft);
+    g.drawText ("guitar in, sitar out", 196, 18, 200, 22, juce::Justification::centredLeft);
 
+    // Note display.
+    const juce::Rectangle<int> note (getWidth() - 190, 10, 170, 80);
     g.setColour (Colours::panel);
-    g.fillRoundedRectangle (12.0f, 104.0f, (float) getWidth() - 24.0f, (float) getHeight() - 116.0f, 10.0f);
+    g.fillRoundedRectangle (note.toFloat(), 8.0f);
+    g.setColour (Colours::brass);
+    g.setFont (juce::FontOptions (34.0f, juce::Font::bold));
+    g.drawText (noteText, note.withHeight (50), juce::Justification::centred);
+    g.setColour (Colours::text);
+    g.setFont (juce::FontOptions (14.0f));
+    g.drawText (noteDetail, note.withTrimmedTop (50).withHeight (24), juce::Justification::centred);
+
+    g.setColour (Colours::brass.withAlpha (0.85f));
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.drawText ("ONE-TAP SOUNDS", 20, 98, 300, 18, juce::Justification::centredLeft);
+
+    // Section panels and titles.
+    for (const auto& s : sections)
+    {
+        g.setColour (Colours::panel);
+        g.fillRoundedRectangle (s.area.toFloat(), 10.0f);
+        g.setColour (Colours::brass.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText (s.title, s.area.withHeight (24).reduced (12, 0), juce::Justification::centredLeft);
+    }
 }
 
 void JawariEditor::resized()
 {
-    // Header row: key and raga selectors.
-    // Header row: mode, octave, key and raga selectors.
+    // One-tap sound buttons: two rows.
+    {
+        const int perRow = (presetButtons.size() + 1) / 2;
+        const int margin = 18, gap = 6, h = 28;
+        const int w = (getWidth() - 2 * margin - gap * (perRow - 1)) / perRow;
+        for (int i = 0; i < presetButtons.size(); ++i)
+        {
+            const int row = i / perRow, col = i % perRow;
+            presetButtons[i]->setBounds (margin + col * (w + gap), 118 + row * (h + gap), w, h);
+        }
+    }
+
+    // Selector row.
     int x = 20;
     auto place = [&x] (Choice& c, int labelW, int boxW)
     {
-        c.label.setBounds (x, 60, labelW, 26);
-        c.box.setBounds (x + labelW, 60, boxW, 26);
-        x += labelW + boxW + 16;
+        c.label.setBounds (x, 56, labelW, 26);
+        c.box.setBounds (x + labelW, 56, boxW, 26);
+        x += labelW + boxW + 12;
     };
-    place (mode, 46, 130);
-    place (octave, 56, 60);
-    place (key, 66, 60);
-    place (raga, 44, 120);
+    place (mode, 44, 124);
+    place (pitchMode, 42, 118);
+    place (octave, 54, 56);
+    place (key, 26, 58);
+    place (raga, 40, 104);
 
-    // Two rows of knobs inside the panel.
-    Knob* top[]    = { &input, &gate, &jawari, &tone, &sustain, &body };
-    Knob* bottom[] = { &symp, &ring, &drone, &width, &mix, &output };
-
-    auto layoutRow = [this] (Knob** knobs, int count, int y)
+    // Two rows of section panels, each knob cell the same width within a row.
+    auto layoutRow = [this] (std::vector<Section*> row, int y, int h)
     {
-        const int cell = (getWidth() - 40) / 6;
-        int x = 20 + (6 - count) * cell / 2;
-        for (int i = 0; i < count; ++i, x += cell)
+        const int gap = 12, margin = 18;
+        int knobs = 0;
+        for (auto* s : row) knobs += (int) s->knobs.size();
+        const int cell = (getWidth() - 2 * margin - gap * ((int) row.size() - 1)) / knobs;
+
+        int sx = margin;
+        for (auto* s : row)
         {
-            knobs[i]->label.setBounds (x, y, cell, 18);
-            knobs[i]->slider.setBounds (x + 8, y + 18, cell - 16, 112);
+            const int w = cell * (int) s->knobs.size();
+            s->area = { sx, y, w, h };
+            int kx = sx;
+            for (auto* k : s->knobs)
+            {
+                k->label.setBounds (kx, y + 26, cell, 18);
+                k->slider.setBounds (kx + 6, y + 44, cell - 12, h - 52);
+                kx += cell;
+            }
+            sx += w + gap;
         }
     };
 
-    layoutRow (top, 6, 112);
-    layoutRow (bottom, 6, 254);
+    layoutRow ({ &sections[0], &sections[1] }, 190, 205);
+    layoutRow ({ &sections[2], &sections[3], &sections[4] }, 405, 205);
 }

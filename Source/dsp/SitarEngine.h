@@ -19,9 +19,12 @@
 // Effect mode: the guitar sound itself is processed (bridge-contact clipper +
 //   swept formant). Works with chords but sounds less like a real sitar.
 //
-// Both modes then go through the gourd body EQ, the sympathetic strings (taraf),
-// the drone strings (chikari), stereo width, dry/wet and output.
-// No allocation happens in process().
+// Both modes then go through the gourd body EQ and modal gourd resonances, the
+// sympathetic strings (taraf), the drone resonators, the struck chikari strings,
+// an optional self-playing tanpura, a room reverb, stereo width, dry/wet and
+// output. No allocation happens in process().
+#include "Space.h"
+
 namespace sitar
 {
 
@@ -45,6 +48,15 @@ struct Params
     float outputGainDb    = 0.0f;   // -24..+12
     int   key             = 1;      // 0..11, C..B (default C#, a common sitar Sa)
     int   raga            = 0;      // index into ragaScales()
+
+    // Pro features
+    bool  snapToRaga      = false;  // quantise the played pitch to the raga scale
+    float meendSec        = 0.012f; // 0.005..0.25 glide time between pitches
+    float gourd           = 0.35f;  // 0..1 modal gourd resonance
+    float chikari         = 0.2f;   // 0..1 chikari strings struck with each pluck
+    float tanpura         = 0.0f;   // 0..1 self-playing tanpura level
+    float tanpuraCycleSec = 4.5f;   // 2..8 seconds per tanpura cycle
+    float space           = 0.2f;   // 0..1 room reverb amount
 };
 
 struct Raga
@@ -97,11 +109,16 @@ public:
     // For tests: sample index (since prepare) of the most recent pluck.
     int64_t getLastPluckSample() const { return lastPluckAt; }
 
+    // Pitch to show in the UI (Hz), 0 when nothing is playing.
+    float getDisplayFrequency() const { return noteOn ? playedHz : 0.0f; }
+
 private:
     void retune();
     void updateBody();
     float effectVoice (float x);
     float synthVoice (float x);
+    float snapPitch (float hz) const;
+    void tickTanpura (float& left, float& right);
 
     double sr = 44100.0;
     Params params;
@@ -137,6 +154,25 @@ private:
 
     // body
     std::array<Biquad, 4> bodyEq;
+    static constexpr int numModes = 8;
+    std::array<Biquad, numModes> gourdModes;
+    std::array<float, numModes> gourdGains {};
+
+    // chikari: real struck strings with their own jawari buzz
+    static constexpr int numChikari = 2;
+    std::array<SitarString, numChikari> chikari;
+
+    // tanpura: four self-plucked strings on a cycle
+    static constexpr int numTanpura = 4;
+    std::array<SitarString, numTanpura> tanpura;
+    std::array<float, numTanpura> tanpuraL {}, tanpuraR {};
+    double tanpuraPhase = 0.0;
+    int tanpuraNext = 0;
+    float smTanpura = 0.0f;
+
+    // room
+    Space space;
+    float smSpace = 0.0f;
 
     // sympathetic strings
     std::array<StringResonator, numTaraf> taraf;

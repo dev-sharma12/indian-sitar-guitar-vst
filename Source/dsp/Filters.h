@@ -28,6 +28,13 @@ public:
         set ((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
     }
 
+    // Band-pass with 0 dB peak gain.
+    void setBandpass (double sr, double f, double q)
+    {
+        const double w0 = twoPi * f / sr, alpha = std::sin (w0) / (2.0 * q), c = std::cos (w0);
+        set (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
+    }
+
     void reset() { z1 = z2 = 0.0f; }
 
     float process (float x)

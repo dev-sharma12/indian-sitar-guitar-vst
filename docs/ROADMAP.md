@@ -1,18 +1,23 @@
 # Roadmap
 
-Jawari grows into a full guitar rig. Features are chosen by *using* other guitar
-apps and noting what they offer; every feature is implemented from scratch.
+Two plugins are built from this repo:
 
-## v0.1 — Sitar mode (now)
-- [x] Jawari bridge buzz with envelope-swept formant
-- [x] Gourd body EQ
-- [x] 13 sympathetic strings tuned to key + raga scale (10 thaats)
-- [x] Chikari drone strings
-- [x] Noise gate, width, dry/wet, output
+- **Jawari** (`classic/`): frozen at tag `v0.3-classic`. Not developed further.
+- **Jawari Pro** (`Source/`): everything new goes here.
 
-## Next ideas (not yet decided)
-- Tuner (needed for tuning the guitar to Sa)
-- Preset save/load
-- Amp models (clean → high gain) and cabinet impulse-response loader
+## Jawari Pro v0.4 (now)
+- [x] Sitar string driven by your guitar, ~2 ms pick-to-sound
+- [x] Pitch: Free, or Snap to raga (bends move between scale notes)
+- [x] Meend: glide time between notes
+- [x] Chikari: drone strings struck with each stroke, with their own jawari
+- [x] Gourd: modal resonances of the sitar body
+- [x] Tanpura: self-playing Pa-Sa-Sa-Sa drone with speed control
+- [x] Space: room reverb
+- [x] Live sargam note display (Sa re Re ga Ga ...)
+- [x] 14 one-tap sounds (classical, pop, rock, film)
+
+## Next ideas
+- Tuner view for tuning the guitar to Sa
+- User preset save/load
+- Amp models and cabinet IR loader
 - Stomp chain: compressor, overdrive, wah, chorus, flanger, phaser, delay, reverb
-- Sitar mode: pitch-tracked meend smoothing, more realistic taraf excitation

@@ -32,6 +32,7 @@ public:
         writePos = 0;
         lp = lastOut = 0.0f;
         damping = false;
+        gHz = gT60 = -1.0f;
     }
 
     // jawari 0..1, brightness 0..1, sustain = T60 in seconds.
@@ -93,7 +94,14 @@ public:
 
     void release() { damping = true; }
 
-    float process()
+    // Glide time for pitch changes (meend), in seconds.
+    void setGlideTime (float seconds)
+    {
+        glideCoeff = (float) (1.0 - std::exp (-1.0 / (std::max (seconds, 0.001f) * sr)));
+    }
+
+    // excite: optional signal fed into the string (sympathetic vibration).
+    float process (float excite = 0.0f)
     {
         currentHz += glideCoeff * (targetHz - currentHz);
 
@@ -113,9 +121,15 @@ public:
 
         lp += damp * (s - lp);
 
+        // Loop gain for the wanted ring time; recomputed only when it changes.
         const float t60 = damping ? 0.12f : sustain;
-        const float g = std::pow (10.0f, -3.0f / (t60 * currentHz));
-        buffer[(size_t) writePos] = lp * g;
+        if (std::abs (currentHz - gHz) > 0.05f || t60 != gT60)
+        {
+            gHz = currentHz;
+            gT60 = t60;
+            g = std::pow (10.0f, -3.0f / (t60 * currentHz));
+        }
+        buffer[(size_t) writePos] = lp * g + excite * (1.0f - g) * 2.0f;
         if (++writePos >= size) writePos = 0;
 
         lastOut = s;
@@ -129,6 +143,7 @@ private:
     float currentHz = 220.0f, targetHz = 220.0f, glideCoeff = 0.001f;
     float lp = 0.0f, lastOut = 0.0f;
     float damp = 0.7f, contactDepth = 0.05f, sustain = 5.0f;
+    float g = 0.99f, gHz = -1.0f, gT60 = -1.0f;
     bool damping = false;
 };
 

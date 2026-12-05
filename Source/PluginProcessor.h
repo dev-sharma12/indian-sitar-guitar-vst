@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/SitarEngine.h"
 
+#include <atomic>
+
 namespace ParamIDs
 {
     inline constexpr auto inputGain  = "inputGain";
@@ -21,6 +23,14 @@ namespace ParamIDs
     inline constexpr auto mode       = "mode";
     inline constexpr auto octave     = "octave";
     inline constexpr auto sustain    = "sustain";
+    // Pro
+    inline constexpr auto pitchMode  = "pitchMode";
+    inline constexpr auto meend      = "meend";
+    inline constexpr auto gourd      = "gourd";
+    inline constexpr auto chikari    = "chikari";
+    inline constexpr auto tanpura    = "tanpura";
+    inline constexpr auto tanpuraCycle = "tanpuraCycle";
+    inline constexpr auto space      = "space";
 }
 
 class JawariProcessor : public juce::AudioProcessor
@@ -44,14 +54,18 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 12.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    // Factory presets.
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // Pitch the sitar string is playing, for the UI (0 = silent).
+    float getDisplayFrequency() const { return displayHz.load(); }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -61,6 +75,8 @@ private:
 
     sitar::SitarEngine engine;
     juce::AudioBuffer<float> monoBuffer;
+    std::atomic<float> displayHz { 0.0f };
+    int currentProgram = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JawariProcessor)
 };

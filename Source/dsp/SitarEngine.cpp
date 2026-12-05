@@ -98,6 +98,29 @@ void SitarEngine::prepare (double sampleRate)
     for (auto& d : drone) d.prepare (sr, 60.0);
     tracker.prepare (sr);
     string.prepare (sr);
+    for (auto& c : chikari) c.prepare (sr);
+    for (auto& t : tanpura) t.prepare (sr);
+    space.prepare (sr);
+
+    // Gourd (tumba) and top-plate modes: frequencies, Qs and levels picked to
+    // give the hollow, nasal resonance of a sitar body.
+    static constexpr float modeHz[numModes]   = { 110, 215, 380, 620, 960, 1450, 2300, 3600 };
+    static constexpr float modeQ[numModes]    = { 6, 8, 9, 10, 10, 10, 8, 6 };
+    static constexpr float modeGain[numModes] = { 0.9f, 1.0f, 0.7f, 0.6f, 0.5f, 0.45f, 0.4f, 0.3f };
+    for (int m = 0; m < numModes; ++m)
+    {
+        gourdModes[(size_t) m].setBandpass (sr, modeHz[m], modeQ[m]);
+        gourdGains[(size_t) m] = modeGain[m];
+    }
+
+    // Tanpura strings sit across the stereo field.
+    const float tanpuraPos[numTanpura] = { 0.2f, 0.4f, 0.6f, 0.8f };
+    for (int i = 0; i < numTanpura; ++i)
+    {
+        const float angle = tanpuraPos[i] * (float) pi * 0.5f;
+        tanpuraL[(size_t) i] = std::cos (angle);
+        tanpuraR[(size_t) i] = std::sin (angle);
+    }
 
     gateAtk   = envCoeff (1.0, sr);
     gateRel   = envCoeff (100.0, sr);
@@ -160,7 +183,15 @@ void SitarEngine::reset()
     for (auto& b : bodyEq) b.reset();
     for (auto& t : taraf) t.reset();
     for (auto& d : drone) d.reset();
+    for (auto& m : gourdModes) m.reset();
+    for (auto& c : chikari) c.reset();
+    for (auto& t : tanpura) t.reset();
+    space.reset();
+    tanpuraPhase = 0.0;
+    tanpuraNext = 0;
 
+    smTanpura = params.tanpura;
+    smSpace = params.space;
     smMix   = params.mix;
     smIn    = dbToGain (params.inputGainDb);
     smOut   = dbToGain (params.outputGainDb);
@@ -202,6 +233,21 @@ void SitarEngine::retune()
                                       (float) (sa4 * std::pow (2.0, 7.0 / 12.0)) };
     for (int i = 0; i < numDrone; ++i)
         drone[(size_t) i].tune (droneHz[i], params.sympDecaySec * 1.5f, brightness + 0.1f);
+
+    // Struck chikari strings: Sa5 and Sa6, bright, strong jawari.
+    chikari[0].setFrequency ((float) (sa4 * 2.0), true);
+    chikari[1].setFrequency ((float) (sa4 * 4.0), true);
+    for (auto& c : chikari)
+        c.setCharacter (0.8f, 0.7f, 2.5f);
+
+    // Tanpura: Pa3, Sa4, Sa4, Sa3 - the usual tuning - with a heavy jawari.
+    const float tanpuraHz[numTanpura] = { (float) (sa4 * std::pow (2.0, -5.0 / 12.0)), (float) sa4,
+                                          (float) sa4 * 1.0015f, (float) (sa4 * 0.5) };
+    for (int i = 0; i < numTanpura; ++i)
+    {
+        tanpura[(size_t) i].setFrequency (tanpuraHz[i], true);
+        tanpura[(size_t) i].setCharacter (1.0f, 0.35f, 8.0f);
+    }
 
     lastTuned = params;
     needsRetune = false;
@@ -273,6 +319,7 @@ float SitarEngine::synthVoice (float x)
     const bool inRange = detected > 60.0f && detected < 1400.0f;
     const bool confident = fresh && inRange && tracker.getConfidence() > 0.8f;
     const bool roughlyKnown = fresh && inRange && tracker.getConfidence() > 0.7f;
+    const float target = params.snapToRaga ? snapPitch (detected * octaveMul) : detected * octaveMul;
 
     string.setCharacter (smJaw, params.jawariTone, params.sustainSec);
 
@@ -296,6 +343,12 @@ float SitarEngine::synthVoice (float x)
                 string.setFrequency (playedHz, true);
                 const float amp = std::clamp (onsetPeak * 4.0f, 0.25f, 1.0f);
                 string.pluck (amp, params.jawariTone, seed);
+
+                // Sitar players brush the chikari strings with the stroke.
+                if (params.chikari > 0.01f)
+                    for (auto& c : chikari)
+                        c.pluck (amp * params.chikari * 0.6f, 0.7f, seed);
+
                 lastPluckAt = sampleCount;
                 noteOn = true;
                 attacking = true;
@@ -314,19 +367,18 @@ float SitarEngine::synthVoice (float x)
         }
         else if (attackAge >= snapStart && roughlyKnown)
         {
-            playedHz = detected * octaveMul;
+            playedHz = target;
             string.setFrequency (playedHz, true);
         }
     }
     else if (noteOn && confident)
     {
         // Bends and slides glide the string (meend). Ignore octave errors.
-        const float hz = detected * octaveMul;
-        const float ratio = hz / std::max (playedHz, 1.0f);
+        const float ratio = target / std::max (playedHz, 1.0f);
         if (ratio > 0.55f && ratio < 1.8f)
         {
-            playedHz = hz;
-            string.setFrequency (hz, false);
+            playedHz = target;
+            string.setFrequency (target, false);
         }
     }
 
@@ -338,6 +390,63 @@ float SitarEngine::synthVoice (float x)
     }
 
     return 0.6f * string.process();
+}
+
+float SitarEngine::snapPitch (float hz) const
+{
+    if (hz <= 0.0f)
+        return hz;
+
+    // Semitones above Sa (any octave), then the nearest note of the raga.
+    const auto& scale = ragaScales()[(size_t) std::clamp (params.raga, 0, 9)].semitones;
+    const float sa = 261.6256f * std::pow (2.0f, (float) params.key / 12.0f);
+    const float semis = 12.0f * std::log2 (hz / sa);
+    const float octave = std::floor (semis / 12.0f);
+    const float within = semis - 12.0f * octave;
+
+    float best = 0.0f, bestDist = 1.0e9f;
+    for (int i = 0; i <= 7; ++i)
+    {
+        const float s = i < 7 ? (float) scale[(size_t) i] : 12.0f; // 12 = Sa above
+        const float d = std::abs (within - s);
+        if (d < bestDist) { bestDist = d; best = s; }
+    }
+    return sa * std::pow (2.0f, (octave * 12.0f + best) / 12.0f);
+}
+
+void SitarEngine::tickTanpura (float& left, float& right)
+{
+    left = right = 0.0f;
+    if (params.tanpura <= 0.0f && smTanpura < 1.0e-4f)
+    {
+        tanpuraPhase = 0.0;
+        tanpuraNext = 0;
+        return;
+    }
+
+    // One cycle: Pa, Sa, Sa, low Sa, then a breath before the next cycle.
+    static constexpr double pluckAt[numTanpura] = { 0.0, 0.22, 0.44, 0.66 };
+    static constexpr float pluckAmp[numTanpura] = { 0.55f, 0.45f, 0.45f, 0.65f };
+    if (tanpuraNext < numTanpura && tanpuraPhase >= pluckAt[tanpuraNext])
+    {
+        tanpura[(size_t) tanpuraNext].pluck (pluckAmp[tanpuraNext], 0.2f, seed);
+        ++tanpuraNext;
+    }
+    tanpuraPhase += 1.0 / (std::max (params.tanpuraCycleSec, 1.0f) * sr);
+    if (tanpuraPhase >= 1.0)
+    {
+        tanpuraPhase -= 1.0;
+        tanpuraNext = 0;
+    }
+
+    for (int i = 0; i < numTanpura; ++i)
+    {
+        const float s = tanpura[(size_t) i].process();
+        left  += s * tanpuraL[(size_t) i];
+        right += s * tanpuraR[(size_t) i];
+    }
+    left  *= 0.5f * smTanpura;
+    right *= 0.5f * smTanpura;
 }
 
 //==============================================================================
@@ -353,9 +462,13 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
     const float tarafNorm = 1.0f / std::sqrt ((float) numTaraf);
     const float width = params.width;
     const bool synth = params.mode == (int) Mode::synth;
+    const float gourd = params.gourd;
+    string.setGlideTime (params.meendSec);
 
     for (int i = 0; i < numSamples; ++i)
     {
+        smTanpura += smoothCoeff * (params.tanpura - smTanpura);
+        smSpace   += smoothCoeff * (params.space - smSpace);
         smIn    += smoothCoeff * (inTarget - smIn);
         smOut   += smoothCoeff * (outTarget - smOut);
         smMix   += smoothCoeff * (params.mix - smMix);
@@ -380,6 +493,15 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
         for (auto& eq : bodyEq)
             core = eq.process (core);
 
+        // ---- gourd modes: the hollow resonance of the tumba -------------------
+        if (gourd > 0.0f)
+        {
+            float modes = 0.0f;
+            for (int m = 0; m < numModes; ++m)
+                modes += gourdModes[(size_t) m].process (core) * gourdGains[(size_t) m];
+            core += gourd * 1.2f * modes;
+        }
+
         // ---- sympathetic and drone strings -----------------------------------
         float sl = 0.0f, srr = 0.0f;
         for (int t = 0; t < numTaraf; ++t)
@@ -401,14 +523,34 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
         dl *= smDrone;
         dr *= smDrone;
 
-        float wetL = core + sl + dl;
-        float wetR = core + srr + dr;
+        // ---- chikari strings: struck with each stroke, also ring along -------
+        const float chikariExcite = core * 0.3f * params.chikari;
+        const float c0 = chikari[0].process (chikariExcite);
+        const float c1 = chikari[1].process (chikariExcite);
+        const float cl = 0.45f * (0.75f * c0 + 0.35f * c1);
+        const float cr = 0.45f * (0.35f * c0 + 0.75f * c1);
+
+        // ---- tanpura -----------------------------------------------------------
+        float tl, tr;
+        tickTanpura (tl, tr);
+
+        float wetL = core + sl + dl + cl + tl;
+        float wetR = core + srr + dr + cr + tr;
 
         // ---- stereo width (mid/side) -----------------------------------------
         const float mid  = 0.5f * (wetL + wetR);
         const float side = 0.5f * (wetL - wetR) * width;
         wetL = mid + side;
         wetR = mid - side;
+
+        // ---- room ------------------------------------------------------------
+        if (smSpace > 1.0e-4f)
+        {
+            float rl, rr;
+            space.process (wetL, wetR, rl, rr);
+            wetL += smSpace * rl;
+            wetR += smSpace * rr;
+        }
 
         // ---- mix, output, safety limiter ------------------------------------
         const float yl = (dry + smMix * (wetL - dry)) * smOut;
