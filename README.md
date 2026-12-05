@@ -1,8 +1,15 @@
-# Jawari: guitar in, sitar out
+# Indian Sitar Guitar VST Plugin: Jawari (free and open source)
 
-Free, open-source VST3 plugins (plus standalone apps) for Windows that turn an
-electric guitar into a sitar. Built for FL Studio and tested there, they work
-in any VST3 host.
+**Jawari is a free sitar VST plugin for guitar.** Plug in your electric guitar
+and play an Indian sitar sound in real time, with the sitar's buzzing bridge
+(jawari), sympathetic strings (taraf), drone, tanpura and raga scales.
+
+- **Free and open source** (AGPL-3.0) VST3 plugin, plus standalone apps
+- Made and tested in **FL Studio**. As a standard VST3 it should also work in
+  Ableton Live, Reaper, Cubase, Studio One and Bitwig (reports welcome)
+- Windows 64-bit
+- A guitar-to-sitar effect: no MIDI and no samples, just your guitar going in
+- Good for Indian classical, Bollywood, raga rock, 60s psychedelic and film music
 
 ![Jawari Pro](docs/screenshots/jawari-pro.png)
 
