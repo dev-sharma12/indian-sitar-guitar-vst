@@ -1,0 +1,6 @@
+* text=auto
+*.fst  binary
+*.vst3 binary
+*.exe  binary
+*.dll  binary
+*.wav  binary

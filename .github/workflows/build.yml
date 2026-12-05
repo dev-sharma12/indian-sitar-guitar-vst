@@ -1,0 +1,40 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (Jawari Pro)
+        run: |
+          mkdir test-output
+          .\build\Release\jawari_render.exe test-output
+          .\build\Release\jawari_noise_test.exe
+
+      - name: Test (Jawari classic)
+        run: |
+          mkdir test-output\classic
+          .\build\Release\jawari_classic_render.exe test-output\classic
+          .\build\Release\jawari_classic_noise_test.exe
+
+      - name: Upload plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: jawari-windows-x64
+          path: |
+            build/Jawari_artefacts/Release/VST3
+            build/JawariPro_artefacts/Release/VST3
+            build/Jawari_artefacts/Release/Standalone/*.exe
+            build/JawariPro_artefacts/Release/Standalone/*.exe

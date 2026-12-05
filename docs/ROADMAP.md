@@ -14,7 +14,12 @@ Two plugins are built from this repo:
 - [x] Tanpura: self-playing Pa-Sa-Sa-Sa drone with speed control
 - [x] Space: room reverb
 - [x] Live sargam note display (Sa re Re ga Ga ...)
-- [x] 14 one-tap sounds (classical, pop, rock, film)
+- [x] 15 one-tap sounds (classical, pop, rock, film, Sitar Best Tone)
+- [x] No ghost notes from hiss, hum or cable noise
+
+## In progress
+- **Sitar string mode tone.** It's tracked and plays with low latency and no
+  ghost notes, but it doesn't yet sound as good as Guitar effect mode.
 
 ## Next ideas
 - Tuner view for tuning the guitar to Sa

@@ -217,6 +217,15 @@ namespace
         static const std::vector<Preset> list {
             { "Default", {} },
 
+            // ---- Best tone right now: Guitar effect mode -------------------------
+            // Tuned by ear on a real guitar (presets/FL Studio/.../Sitar Best Tone.fst).
+            { "Sitar Best Tone", {
+                { mode, 1.0f }, { key, 1.0f }, { raga, 0.0f }, { octave, 2.0f }, { pitchMode, 1.0f },
+                { jawari, 0.58f }, { jawariTone, 0.368f }, { sustain, 12.0f }, { meend, 97.1f },
+                { body, 1.0f }, { gourd, 0.0f }, { symp, 0.592f }, { sympDecay, 6.15f },
+                { chikari, 0.828f }, { drone, 0.128f }, { tanpura, 0.0f }, { tanpuraCycle, 2.0f },
+                { space, 0.0f }, { width, 1.0f }, { gate, -70.0f }, { mix, 1.0f } } },
+
             // ---- Classical ------------------------------------------------------
             { "Maestro Concert", {
                 { raga, 1.0f }, { key, 1.0f }, { pitchMode, 1.0f }, { meend, 60.0f },
