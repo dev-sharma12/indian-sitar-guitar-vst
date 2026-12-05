@@ -41,8 +41,8 @@ private:
     JawariProcessor& processor;
     JawariLookAndFeel lnf;
 
-    Knob input, gate, jawari, tone, body, symp, ring, drone, width, mix, output;
-    Choice key, raga;
+    Knob input, gate, jawari, tone, body, sustain, symp, ring, drone, width, mix, output;
+    Choice mode, octave, key, raga;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JawariEditor)
 };

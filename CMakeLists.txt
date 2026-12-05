@@ -34,6 +34,7 @@ target_sources(Jawari PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/dsp/SitarEngine.cpp
+    Source/dsp/PitchTracker.cpp
 )
 
 target_include_directories(Jawari PRIVATE Source)
@@ -46,7 +47,7 @@ target_compile_definitions(Jawari PUBLIC
 )
 
 # Offline DSP check: renders a synthetic guitar through the engine to WAV.
-add_executable(jawari_render tools/render_test.cpp Source/dsp/SitarEngine.cpp)
+add_executable(jawari_render tools/render_test.cpp Source/dsp/SitarEngine.cpp Source/dsp/PitchTracker.cpp)
 target_include_directories(jawari_render PRIVATE Source)
 
 target_link_libraries(Jawari

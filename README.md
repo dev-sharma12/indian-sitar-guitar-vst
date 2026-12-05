@@ -5,10 +5,20 @@ v0.1 does one thing: **plug in your guitar and it sounds like a sitar.**
 
 ## How the sitar sound is made
 
+**Mode: Sitar string** (default). Your guitar is only used to read what you play.
+A pitch tracker (YIN) finds the note, a pick detector catches each stroke, and a
+modelled sitar string is plucked at that pitch. Bends and slides glide the string
+(meend); muting your guitar damps it. The string's length shrinks whenever it
+swings into the curved bridge, which is what makes the real jawari buzz: bright
+and rich on the attack, sweeping down as the note fades. Play **single notes**.
+
+**Mode: Guitar effect.** Processes the guitar sound itself (works with chords,
+sounds less like a real sitar).
+
 | Stage | What it does | Knobs |
 |---|---|---|
 | Gate | Cuts hum and pickup noise between notes | Input, Gate |
-| Jawari | The sitar's flat curved bridge makes the string buzz against it. We model that contact as an asymmetric clipper plus a rectified "buzz" part, then sweep a resonant band-pass down as each note fades, which gives the sitar's "wow" | Jawari, Tone |
+| Jawari | Bridge buzz amount and brightness of the string / pluck | Jawari, Tone, Sustain, Octave |
 | Body | EQ peaks for the gourd (tumba), the nasal mid and the bridge sparkle | Body |
 | Taraf | 13 sympathetic strings, tuned to the notes of the raga you pick, ring along with what you play | Taraf, Ring, Sa (key), Raga scale |
 | Chikari | Drone strings on Sa and Pa | Drone |

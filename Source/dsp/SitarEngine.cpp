@@ -15,6 +15,11 @@ namespace
     {
         return (float) (1.0 - std::exp (-1.0 / (ms * 0.001 * sr)));
     }
+
+    void follow (float& env, float x, float atk, float rel)
+    {
+        env += (x > env ? atk : rel) * (x - env);
+    }
 }
 
 const std::array<Raga, 10>& ragaScales()
@@ -32,44 +37,6 @@ const std::array<Raga, 10>& ragaScales()
         { "Todi",     { 0, 1, 3, 6, 7, 8, 11 } },
     }};
     return scales;
-}
-
-//==============================================================================
-void Biquad::set (double b0_, double b1_, double b2_, double a0_, double a1_, double a2_)
-{
-    b0 = (float) (b0_ / a0_);
-    b1 = (float) (b1_ / a0_);
-    b2 = (float) (b2_ / a0_);
-    a1 = (float) (a1_ / a0_);
-    a2 = (float) (a2_ / a0_);
-}
-
-void Biquad::setPeak (double sr, double f, double q, double gainDb)
-{
-    const double A = std::pow (10.0, gainDb / 40.0);
-    const double w0 = 2.0 * pi * f / sr;
-    const double alpha = std::sin (w0) / (2.0 * q);
-    const double c = std::cos (w0);
-    set (1.0 + alpha * A, -2.0 * c, 1.0 - alpha * A,
-         1.0 + alpha / A, -2.0 * c, 1.0 - alpha / A);
-}
-
-void Biquad::setHighpass (double sr, double f, double q)
-{
-    const double w0 = 2.0 * pi * f / sr;
-    const double alpha = std::sin (w0) / (2.0 * q);
-    const double c = std::cos (w0);
-    set ((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0,
-         1.0 + alpha, -2.0 * c, 1.0 - alpha);
-}
-
-void Biquad::setLowpass (double sr, double f, double q)
-{
-    const double w0 = 2.0 * pi * f / sr;
-    const double alpha = std::sin (w0) / (2.0 * q);
-    const double c = std::cos (w0);
-    set ((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0,
-         1.0 + alpha, -2.0 * c, 1.0 - alpha);
 }
 
 //==============================================================================
@@ -127,9 +94,10 @@ void SitarEngine::prepare (double sampleRate)
 {
     sr = sampleRate;
 
-    // Lowest possible string: Pa an octave below Sa4 with key = C -> ~130 Hz.
     for (auto& t : taraf) t.prepare (sr, 60.0);
     for (auto& d : drone) d.prepare (sr, 60.0);
+    tracker.prepare (sr);
+    string.prepare (sr);
 
     gateAtk   = envCoeff (1.0, sr);
     gateRel   = envCoeff (100.0, sr);
@@ -137,10 +105,19 @@ void SitarEngine::prepare (double sampleRate)
     gainClose = envCoeff (80.0, sr);
     sweepAtk  = envCoeff (2.0, sr);
     sweepRel  = envCoeff (350.0, sr);
+    fastAtk   = envCoeff (0.3, sr);
+    fastRel   = envCoeff (15.0, sr);
+    slowAtk   = envCoeff (40.0, sr);
+    slowRel   = envCoeff (300.0, sr);
     smoothCoeff = envCoeff (20.0, sr);
     dcCoeff = (float) std::exp (-2.0 * pi * 20.0 / sr);
 
+    minWait = (int) (0.012 * sr);
+    maxWait = (int) (0.050 * sr);
+    minGap  = (int) (0.060 * sr);
+
     preHighpass.setHighpass (sr, 80.0, 0.707);
+    onsetHighpass.setHighpass (sr, 400.0, 0.707);
 
     // Equal-power stereo spread for the strings, interleaved left/right.
     for (int i = 0; i < numTaraf; ++i)
@@ -164,10 +141,18 @@ void SitarEngine::prepare (double sampleRate)
 
 void SitarEngine::reset()
 {
-    gateEnv = gateGain = sweepEnv = 0.0f;
+    gateEnv = gateGain = sweepEnv = fastEnv = slowEnv = 0.0f;
     dcX = dcY = 0.0f;
+    pending = noteOn = false;
+    pendingAge = 0;
+    sinceOnset = 1 << 30;
+    onsetPeak = noteLevel = playedHz = 0.0f;
+
     preHighpass.reset();
+    onsetHighpass.reset();
     sweep.reset();
+    tracker.reset();
+    string.reset();
     for (auto& b : bodyEq) b.reset();
     for (auto& t : taraf) t.reset();
     for (auto& d : drone) d.reset();
@@ -221,27 +206,126 @@ void SitarEngine::retune()
 void SitarEngine::updateBody()
 {
     const float b = params.body;
-    bodyEq[0].setHighpass (sr, 90.0, 0.707);           // thin out the guitar low end
+    bodyEq[0].setHighpass (sr, 90.0, 0.707);           // thin out the low end
     bodyEq[1].setPeak (sr, 230.0, 1.2, 5.0 * b);       // gourd (tumba) resonance
     bodyEq[2].setPeak (sr, 1100.0, 1.5, 4.0 * b);      // nasal mid
     bodyEq[3].setPeak (sr, 3300.0, 2.0, 6.0 * b);      // bridge sparkle
     needsBody = false;
 }
 
+//==============================================================================
+float SitarEngine::effectVoice (float x)
+{
+    const float h = preHighpass.process (x);
+    const float drive = 1.0f + 24.0f * smJaw;
+    const float v = h * drive;
+
+    // Asymmetric contact: the string flattens against the bridge on one side.
+    constexpr float b = 0.25f;
+    float contact = v;
+    if (v > b)              contact = b + (v - b) * 0.12f;
+    else if (v < -2.0f * b) contact = -2.0f * b + (v + 2.0f * b) * 0.35f;
+
+    // Full-wave rectified part adds the even-harmonic "buzz"; DC-blocked.
+    const float r = std::abs (v);
+    const float rd = r - dcX + dcCoeff * dcY;
+    dcX = r;
+    dcY = rd;
+
+    const float buzz = std::tanh (contact + 0.6f * smJaw * rd);
+
+    // Formant sweeps down as the note decays.
+    follow (sweepEnv, std::abs (h) * drive, sweepAtk, sweepRel);
+    const float e = std::min (sweepEnv, 1.0f);
+    const float baseHz = 500.0f + 2000.0f * params.jawariTone;
+    const float fc = std::min (baseHz * (1.0f + 3.0f * e), (float) sr * 0.45f);
+    const float g = std::tan ((float) pi * fc / (float) sr);
+    const float bp = sweep.processBandpass (buzz, g, 1.0f / 3.0f);
+
+    const float jawOut = 0.35f * (0.45f * buzz + 0.9f * bp);
+    return x + smJaw * (jawOut - x);
+}
+
+float SitarEngine::synthVoice (float x)
+{
+    // ---- pick detection: a sudden rise of the high-passed signal ------------
+    const float ho = std::abs (onsetHighpass.process (x));
+    follow (fastEnv, ho, fastAtk, fastRel);
+    follow (slowEnv, ho, slowAtk, slowRel);
+
+    const float floorLevel = std::max (gateOff ? 0.0f : gateThr, 0.002f);
+    if (++sinceOnset > minGap && fastEnv > 2.2f * slowEnv + 1.0e-4f && fastEnv > floorLevel)
+    {
+        pending = true;
+        pendingAge = 0;
+        onsetPeak = 0.0f;
+        sinceOnset = 0;
+    }
+
+    // ---- pitch -----------------------------------------------------------------
+    const bool fresh = tracker.push (x);
+    const float octaveMul = std::pow (2.0f, (float) std::clamp (params.octave, -1, 1));
+    const float detected = tracker.getFrequency();
+    const bool confident = fresh && tracker.getConfidence() > 0.8f && detected > 60.0f && detected < 1400.0f;
+
+    string.setCharacter (smJaw, params.jawariTone, params.sustainSec);
+
+    if (pending)
+    {
+        onsetPeak = std::max (onsetPeak, std::abs (x));
+        ++pendingAge;
+
+        const bool ready = pendingAge >= minWait && confident;
+        if (ready || pendingAge >= maxWait)
+        {
+            pending = false;
+            const float hz = ready ? detected * octaveMul : playedHz;
+            if (hz > 0.0f)
+            {
+                playedHz = hz;
+                string.setFrequency (hz, true);
+                const float amp = std::clamp (onsetPeak * 4.0f, 0.25f, 1.0f);
+                string.pluck (amp, params.jawariTone, seed);
+                noteOn = true;
+                noteLevel = std::max (gateEnv, 1.0e-4f);
+            }
+        }
+    }
+    else if (noteOn && confident)
+    {
+        // Bends and slides glide the string (meend). Ignore octave errors.
+        const float hz = detected * octaveMul;
+        const float ratio = hz / std::max (playedHz, 1.0f);
+        if (ratio > 0.55f && ratio < 1.8f)
+        {
+            playedHz = hz;
+            string.setFrequency (hz, false);
+        }
+    }
+
+    // ---- muting the guitar damps the sitar string -----------------------------
+    if (noteOn && ! pending && (gateEnv < noteLevel * 0.03f || gateGain < 0.05f))
+    {
+        string.release();
+        noteOn = false;
+    }
+
+    return 0.6f * string.process();
+}
+
+//==============================================================================
 void SitarEngine::process (const float* in, float* outL, float* outR, int numSamples)
 {
     if (needsRetune) retune();
     if (needsBody)   updateBody();
 
-    const float inTarget    = dbToGain (params.inputGainDb);
-    const float outTarget   = dbToGain (params.outputGainDb);
-    const float gateThr     = dbToGain (params.gateThresholdDb);
-    const bool  gateOff     = params.gateThresholdDb <= -89.0f;
-    const float baseHz      = 500.0f + 2000.0f * params.jawariTone;
-    const float maxHz       = (float) sr * 0.45f;
-    const float tarafNorm   = 1.0f / std::sqrt ((float) numTaraf);
-    const float width       = params.width;
-    const float k           = 1.0f / 3.0f; // sweep filter Q = 3
+    const float inTarget  = dbToGain (params.inputGainDb);
+    const float outTarget = dbToGain (params.outputGainDb);
+    gateThr = dbToGain (params.gateThresholdDb);
+    gateOff = params.gateThresholdDb <= -89.0f;
+    const float tarafNorm = 1.0f / std::sqrt ((float) numTaraf);
+    const float width = params.width;
+    const bool synth = params.mode == (int) Mode::synth;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -255,58 +339,29 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
         float x = in[i] * smIn;
 
         // ---- noise gate -----------------------------------------------------
-        const float ax = std::abs (x);
-        gateEnv += (ax > gateEnv ? gateAtk : gateRel) * (ax - gateEnv);
+        follow (gateEnv, std::abs (x), gateAtk, gateRel);
         const float gateTarget = (gateOff || gateEnv > gateThr) ? 1.0f : 0.0f;
         gateGain += (gateTarget > gateGain ? gainOpen : gainClose) * (gateTarget - gateGain);
         x *= gateGain;
 
         const float dry = x;
 
-        // ---- jawari: string grazing the curved bridge -----------------------
-        const float h = preHighpass.process (x);
-        const float drive = 1.0f + 24.0f * smJaw;
-        const float v = h * drive;
-
-        // Asymmetric contact: the string flattens against the bridge on one side.
-        constexpr float b = 0.25f;
-        float contact = v;
-        if (v > b)              contact = b + (v - b) * 0.12f;
-        else if (v < -2.0f * b) contact = -2.0f * b + (v + 2.0f * b) * 0.35f;
-
-        // Full-wave rectified part adds the even-harmonic "buzz"; DC-blocked.
-        const float r = std::abs (v);
-        const float rd = r - dcX + dcCoeff * dcY;
-        dcX = r;
-        dcY = rd;
-
-        const float buzz = std::tanh (contact + 0.6f * smJaw * rd);
-
-        // Formant sweeps down as the note decays - the signature sitar "wow".
-        const float ah = std::abs (h) * drive;
-        sweepEnv += (ah > sweepEnv ? sweepAtk : sweepRel) * (ah - sweepEnv);
-        const float e = std::min (sweepEnv, 1.0f);
-        const float fc = std::min (baseHz * (1.0f + 3.0f * e), maxHz);
-        const float g = std::tan ((float) pi * fc / (float) sr);
-        const float bp = sweep.processBandpass (buzz, g, k);
-
-        const float jawOut = 0.35f * (0.45f * buzz + 0.9f * bp);
-        float core = x + smJaw * (jawOut - x);
+        float core = synth ? synthVoice (x) : effectVoice (x);
 
         // ---- gourd body ----------------------------------------------------
         for (auto& eq : bodyEq)
             core = eq.process (core);
 
         // ---- sympathetic and drone strings -----------------------------------
-        float sl = 0.0f, sr_ = 0.0f;
+        float sl = 0.0f, srr = 0.0f;
         for (int t = 0; t < numTaraf; ++t)
         {
             const float s = taraf[(size_t) t].process (core);
-            sl += s * tarafL[(size_t) t];
-            sr_ += s * tarafR[(size_t) t];
+            sl  += s * tarafL[(size_t) t];
+            srr += s * tarafR[(size_t) t];
         }
-        sl *= tarafNorm * smSymp;
-        sr_ *= tarafNorm * smSymp;
+        sl  *= tarafNorm * smSymp;
+        srr *= tarafNorm * smSymp;
 
         float dl = 0.0f, dr = 0.0f;
         for (int d = 0; d < numDrone; ++d)
@@ -319,7 +374,7 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
         dr *= smDrone;
 
         float wetL = core + sl + dl;
-        float wetR = core + sr_ + dr;
+        float wetR = core + srr + dr;
 
         // ---- stereo width (mid/side) -----------------------------------------
         const float mid  = 0.5f * (wetL + wetR);

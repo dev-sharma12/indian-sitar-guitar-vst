@@ -56,6 +56,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout JawariProcessor::createLayou
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::key, 1 }, "Key (Sa)",
         StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1));
 
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::mode, 1 }, "Mode",
+        StringArray { "Sitar string", "Guitar effect" }, 0));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::octave, 1 }, "Octave",
+        StringArray { "-1", "0", "+1" }, 1));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::sustain, 1 }, "Sustain",
+        NormalisableRange<float> (1.0f, 12.0f, 0.01f, 0.5f), 5.0f,
+        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " s"; })));
+
     StringArray ragas;
     for (const auto& r : sitar::ragaScales())
         ragas.add (r.name);
@@ -82,6 +92,9 @@ sitar::Params JawariProcessor::readParams() const
     p.outputGainDb    = get (ParamIDs::outputGain);
     p.key             = (int) get (ParamIDs::key);
     p.raga            = (int) get (ParamIDs::raga);
+    p.mode            = (int) get (ParamIDs::mode);
+    p.octave          = (int) get (ParamIDs::octave) - 1;
+    p.sustainSec      = get (ParamIDs::sustain);
     return p;
 }
 

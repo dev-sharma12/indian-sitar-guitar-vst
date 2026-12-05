@@ -18,6 +18,9 @@ namespace ParamIDs
     inline constexpr auto outputGain = "outputGain";
     inline constexpr auto key        = "key";
     inline constexpr auto raga       = "raga";
+    inline constexpr auto mode       = "mode";
+    inline constexpr auto octave     = "octave";
+    inline constexpr auto sustain    = "sustain";
 }
 
 class JawariProcessor : public juce::AudioProcessor

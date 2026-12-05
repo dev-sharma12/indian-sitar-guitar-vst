@@ -64,6 +64,7 @@ JawariEditor::JawariEditor (JawariProcessor& p)
     addKnob (jawari, ParamIDs::jawari,     "Jawari");
     addKnob (tone,   ParamIDs::jawariTone, "Tone");
     addKnob (body,   ParamIDs::body,       "Body");
+    addKnob (sustain, ParamIDs::sustain,   "Sustain");
     addKnob (symp,   ParamIDs::symp,       "Taraf");
     addKnob (ring,   ParamIDs::sympDecay,  "Ring");
     addKnob (drone,  ParamIDs::drone,      "Drone");
@@ -71,10 +72,12 @@ JawariEditor::JawariEditor (JawariProcessor& p)
     addKnob (mix,    ParamIDs::mix,        "Mix");
     addKnob (output, ParamIDs::outputGain, "Output");
 
-    addChoice (key,  ParamIDs::key,  "Sa (key)");
-    addChoice (raga, ParamIDs::raga, "Raga scale");
+    addChoice (mode,   ParamIDs::mode,   "Mode");
+    addChoice (octave, ParamIDs::octave, "Octave");
+    addChoice (key,    ParamIDs::key,    "Sa (key)");
+    addChoice (raga,   ParamIDs::raga,   "Raga");
 
-    setSize (720, 400);
+    setSize (760, 400);
 }
 
 JawariEditor::~JawariEditor()
@@ -125,14 +128,22 @@ void JawariEditor::paint (juce::Graphics& g)
 void JawariEditor::resized()
 {
     // Header row: key and raga selectors.
-    key.label.setBounds (20, 60, 70, 26);
-    key.box.setBounds (92, 60, 80, 26);
-    raga.label.setBounds (196, 60, 90, 26);
-    raga.box.setBounds (288, 60, 140, 26);
+    // Header row: mode, octave, key and raga selectors.
+    int x = 20;
+    auto place = [&x] (Choice& c, int labelW, int boxW)
+    {
+        c.label.setBounds (x, 60, labelW, 26);
+        c.box.setBounds (x + labelW, 60, boxW, 26);
+        x += labelW + boxW + 16;
+    };
+    place (mode, 46, 130);
+    place (octave, 56, 60);
+    place (key, 66, 60);
+    place (raga, 44, 120);
 
     // Two rows of knobs inside the panel.
-    Knob* top[]    = { &input, &gate, &jawari, &tone, &body, &mix };
-    Knob* bottom[] = { &symp, &ring, &drone, &width, &output };
+    Knob* top[]    = { &input, &gate, &jawari, &tone, &sustain, &body };
+    Knob* bottom[] = { &symp, &ring, &drone, &width, &mix, &output };
 
     auto layoutRow = [this] (Knob** knobs, int count, int y)
     {
@@ -146,5 +157,5 @@ void JawariEditor::resized()
     };
 
     layoutRow (top, 6, 112);
-    layoutRow (bottom, 5, 254);
+    layoutRow (bottom, 6, 254);
 }

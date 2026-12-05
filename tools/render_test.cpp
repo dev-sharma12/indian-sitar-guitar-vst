@@ -5,6 +5,7 @@
 //   jawari_render <out_dir>
 
 #include "dsp/SitarEngine.h"
+#include "dsp/PitchTracker.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,11 +86,54 @@ int main (int argc, char** argv)
 
     std::vector<float> l (guitar.size()), r (guitar.size());
     const int block = 256;
+    const float notes[] = { 138.6f, 207.7f, 277.2f, 311.1f, 349.2f, 277.2f };
+    int checked = 0, pitchFails = 0;
     for (size_t pos = 0; pos < guitar.size(); pos += block)
     {
         const int n = (int) std::min<size_t> (block, guitar.size() - pos);
         engine.process (guitar.data() + pos, l.data() + pos, r.data() + pos, n);
+
+        // 150 ms after each note starts, the string should be at its pitch.
+        const size_t checkAt = (size_t) ((checked * 0.8f + 0.15f) * sr);
+        if (checked < 6 && pos + (size_t) n > checkAt)
+        {
+            const float expected = (float) sr / (float) (int) (sr / notes[checked]);
+            const float got = engine.getPlayedFrequency();
+            const float cents = 1200.0f * std::log2 (got / expected);
+            std::printf ("note %d: expected %.1f Hz, string at %.1f Hz (%+.1f cents)\n", checked, expected, got, cents);
+            if (! (std::fabs (cents) < 15.0f)) ++pitchFails;
+            ++checked;
+        }
     }
+
+    // Jawari should be brighter right after the pluck than half a second later.
+    auto brightness = [&l] (size_t from, size_t to)
+    {
+        double e = 0.0, d = 0.0;
+        for (size_t i = from + 1; i < to; ++i)
+        {
+            e += (double) l[i] * l[i];
+            const double diffv = l[i] - l[i - 1];
+            d += diffv * diffv;
+        }
+        return e > 0.0 ? std::sqrt (d / e) : 0.0;
+    };
+    // Measure the pitch the sitar string really sounds at (0.3-0.6 s into note 0).
+    {
+        sitar::PitchTracker probe;
+        probe.prepare (sr);
+        float heard = 0.0f;
+        for (size_t i = 0; i < (size_t) (0.6 * sr); ++i)
+            if (probe.push (l[i]) && i > (size_t) (0.3 * sr) && probe.getConfidence() > 0.7f)
+                heard = probe.getFrequency();
+        const float cents = 1200.0f * std::log2 (heard / ((float) sr / (float) (int) (sr / notes[0])));
+        std::printf ("string sounds at %.1f Hz (%+.1f cents vs guitar)\n", heard, cents);
+        if (! (std::fabs (cents) < 20.0f)) ++pitchFails;
+    }
+
+    const double early = brightness ((size_t) (0.03 * sr), (size_t) (0.08 * sr));
+    const double late  = brightness ((size_t) (0.60 * sr), (size_t) (0.70 * sr));
+    std::printf ("brightness early=%.3f late=%.3f\n", early, late);
 
     float peak = 0.0f;
     double energy = 0.0;
@@ -113,6 +157,16 @@ int main (int argc, char** argv)
     if (rms < 1e-4)
     {
         std::printf ("FAIL: output is silent\n");
+        return 1;
+    }
+    if (pitchFails > 0)
+    {
+        std::printf ("FAIL: %d notes off pitch\n", pitchFails);
+        return 1;
+    }
+    if (! (early > late))
+    {
+        std::printf ("FAIL: buzz does not decay\n");
         return 1;
     }
     std::printf ("OK\n");
