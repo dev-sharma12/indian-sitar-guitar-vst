@@ -94,6 +94,9 @@ public:
     // For tests / UI: last pitch the string was set to (Hz), 0 if none yet.
     float getPlayedFrequency() const { return playedHz; }
 
+    // For tests: sample index (since prepare) of the most recent pluck.
+    int64_t getLastPluckSample() const { return lastPluckAt; }
+
 private:
     void retune();
     void updateBody();
@@ -124,12 +127,13 @@ private:
     Biquad onsetHighpass;
     float fastEnv = 0.0f, slowEnv = 0.0f;
     float fastAtk = 0, fastRel = 0, slowAtk = 0, slowRel = 0;
-    bool pending = false, noteOn = false;
-    int pendingAge = 0, sinceOnset = 1 << 30;
-    int minWait = 0, maxWait = 0, minGap = 0;
+    bool pending = false, noteOn = false, attacking = false;
+    int pendingAge = 0, sinceOnset = 1 << 30, attackAge = 0;
+    int pluckDelay = 0, maxWait = 0, minGap = 0, attackLen = 0, snapStart = 0;
     float onsetPeak = 0.0f, noteLevel = 0.0f;
     float playedHz = 0.0f;
     uint32_t seed = 12345u;
+    int64_t sampleCount = 0, lastPluckAt = -1;
 
     // body
     std::array<Biquad, 4> bodyEq;

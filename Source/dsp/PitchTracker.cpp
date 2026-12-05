@@ -39,7 +39,7 @@ bool PitchTracker::push (float x)
     if (++ringPos >= bufLen) ringPos = 0;
     if (filled < bufLen) ++filled;
 
-    if (++sinceHop < hop || filled < bufLen)
+    if (++sinceHop < (fastMode ? fastHop : hop) || filled < bufLen)
         return false;
 
     sinceHop = 0;
@@ -53,11 +53,13 @@ void PitchTracker::analyse()
     for (int i = 0; i < bufLen; ++i)
         lin[(size_t) i] = ring[(size_t) ((ringPos + i) % bufLen)];
 
+    const int w = fastMode ? fastWindow : window;
+
     // Skip near-silence.
     float energy = 0.0f;
-    for (int j = bufLen - window; j < bufLen; ++j)
+    for (int j = bufLen - w; j < bufLen; ++j)
         energy += lin[(size_t) j] * lin[(size_t) j];
-    if (energy / window < 1.0e-8f)
+    if (energy / (float) w < 1.0e-8f)
     {
         confidence = 0.0f;
         return;
@@ -68,7 +70,7 @@ void PitchTracker::analyse()
     for (int tau = 1; tau <= tauMax; ++tau)
     {
         float sum = 0.0f;
-        for (int j = 0; j < window; ++j)
+        for (int j = 0; j < w; ++j)
         {
             const float delta = lin[(size_t) (last - j)] - lin[(size_t) (last - j - tau)];
             sum += delta * delta;
@@ -117,6 +119,13 @@ void PitchTracker::analyse()
     }
 
     confidence = std::clamp (1.0f - diff[(size_t) best], 0.0f, 1.0f);
+
+    // Fast mode: no median (it would lag and mix in the previous note).
+    if (fastMode)
+    {
+        frequency = (float) dsr / refined;
+        return;
+    }
 
     // Median of the last three estimates removes single-frame octave jumps.
     history[(size_t) historyPos] = (float) dsr / refined;

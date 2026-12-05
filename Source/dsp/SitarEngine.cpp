@@ -112,9 +112,11 @@ void SitarEngine::prepare (double sampleRate)
     smoothCoeff = envCoeff (20.0, sr);
     dcCoeff = (float) std::exp (-2.0 * pi * 20.0 / sr);
 
-    minWait = (int) (0.012 * sr);
-    maxWait = (int) (0.050 * sr);
-    minGap  = (int) (0.060 * sr);
+    pluckDelay = (int) (0.002 * sr);  // time to catch the pick's peak level
+    maxWait    = (int) (0.050 * sr);  // first note ever: wait for a pitch
+    minGap     = (int) (0.060 * sr);
+    attackLen  = (int) (0.060 * sr);  // pitch snaps freely during this time
+    snapStart  = (int) (0.003 * sr);
 
     preHighpass.setHighpass (sr, 80.0, 0.707);
     onsetHighpass.setHighpass (sr, 400.0, 0.707);
@@ -143,10 +145,12 @@ void SitarEngine::reset()
 {
     gateEnv = gateGain = sweepEnv = fastEnv = slowEnv = 0.0f;
     dcX = dcY = 0.0f;
-    pending = noteOn = false;
-    pendingAge = 0;
+    pending = noteOn = attacking = false;
+    pendingAge = attackAge = 0;
     sinceOnset = 1 << 30;
     onsetPeak = noteLevel = playedHz = 0.0f;
+    sampleCount = 0;
+    lastPluckAt = -1;
 
     preHighpass.reset();
     onsetHighpass.reset();
@@ -266,29 +270,52 @@ float SitarEngine::synthVoice (float x)
     const bool fresh = tracker.push (x);
     const float octaveMul = std::pow (2.0f, (float) std::clamp (params.octave, -1, 1));
     const float detected = tracker.getFrequency();
-    const bool confident = fresh && tracker.getConfidence() > 0.8f && detected > 60.0f && detected < 1400.0f;
+    const bool inRange = detected > 60.0f && detected < 1400.0f;
+    const bool confident = fresh && inRange && tracker.getConfidence() > 0.8f;
+    const bool roughlyKnown = fresh && inRange && tracker.getConfidence() > 0.7f;
 
     string.setCharacter (smJaw, params.jawariTone, params.sustainSec);
 
     if (pending)
     {
+        // Pluck almost at once with the best guess we have (the last note),
+        // then correct the pitch during the attack, where the pluck noise
+        // hides the change. This removes the wait for the pitch detector.
         onsetPeak = std::max (onsetPeak, std::abs (x));
         ++pendingAge;
 
-        const bool ready = pendingAge >= minWait && confident;
-        if (ready || pendingAge >= maxWait)
+        // Very first note: no previous pitch to guess from, so start on Sa.
+        if (playedHz <= 0.0f)
+            playedHz = (float) (130.8128 * std::pow (2.0, params.key / 12.0)) * octaveMul;
+
+        if (pendingAge >= pluckDelay)
         {
             pending = false;
-            const float hz = ready ? detected * octaveMul : playedHz;
-            if (hz > 0.0f)
+            if (playedHz > 0.0f)
             {
-                playedHz = hz;
-                string.setFrequency (hz, true);
+                string.setFrequency (playedHz, true);
                 const float amp = std::clamp (onsetPeak * 4.0f, 0.25f, 1.0f);
                 string.pluck (amp, params.jawariTone, seed);
+                lastPluckAt = sampleCount;
                 noteOn = true;
+                attacking = true;
+                attackAge = 0;
+                tracker.setFastMode (true);
                 noteLevel = std::max (gateEnv, 1.0e-4f);
             }
+        }
+    }
+    else if (attacking)
+    {
+        if (++attackAge >= attackLen)
+        {
+            attacking = false;
+            tracker.setFastMode (false);
+        }
+        else if (attackAge >= snapStart && roughlyKnown)
+        {
+            playedHz = detected * octaveMul;
+            string.setFrequency (playedHz, true);
         }
     }
     else if (noteOn && confident)
@@ -304,7 +331,7 @@ float SitarEngine::synthVoice (float x)
     }
 
     // ---- muting the guitar damps the sitar string -----------------------------
-    if (noteOn && ! pending && (gateEnv < noteLevel * 0.03f || gateGain < 0.05f))
+    if (noteOn && ! pending && ! attacking && (gateEnv < noteLevel * 0.03f || gateGain < 0.05f))
     {
         string.release();
         noteOn = false;
@@ -337,6 +364,7 @@ void SitarEngine::process (const float* in, float* outL, float* outR, int numSam
         smJaw   += smoothCoeff * (params.jawari - smJaw);
 
         float x = in[i] * smIn;
+        ++sampleCount;
 
         // ---- noise gate -----------------------------------------------------
         follow (gateEnv, std::abs (x), gateAtk, gateRel);

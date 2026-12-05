@@ -22,13 +22,24 @@ public:
     float getFrequency() const  { return frequency; }   // Hz, 0 if none
     float getConfidence() const { return confidence; }  // 0..1
 
+    // Fast mode (used for ~60 ms after each pick): a short window and frequent
+    // updates so the string finds its pitch during the noisy pluck attack.
+    void setFastMode (bool fast)
+    {
+        if (fast && ! fastMode) history.fill (0.0f);
+        fastMode = fast;
+    }
+
 private:
     void analyse();
 
-    static constexpr int window = 400;
-    static constexpr int tauMax = 350;
-    static constexpr int bufLen = window + tauMax + 1;
-    static constexpr int hop    = 96;
+    static constexpr int window     = 400;
+    static constexpr int fastWindow = 192;
+    static constexpr int tauMax     = 350;
+    static constexpr int bufLen     = window + tauMax + 1;
+    static constexpr int hop        = 96;
+    static constexpr int fastHop    = 24;
+    bool fastMode = false;
 
     double dsr = 24000.0;
     int factor = 2, decimCounter = 0;

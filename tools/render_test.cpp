@@ -85,22 +85,37 @@ int main (int argc, char** argv)
     engine.prepare (sr);
 
     std::vector<float> l (guitar.size()), r (guitar.size());
-    const int block = 256;
     const float notes[] = { 138.6f, 207.7f, 277.2f, 311.1f, 349.2f, 277.2f };
-    int checked = 0, pitchFails = 0;
+    // Small blocks so the pluck time is measured precisely.
+    const int block = 32;
+    int checked = 0, pitchFails = 0, latencyFails = 0;
+    int64_t lastSeenPluck = -1;
     for (size_t pos = 0; pos < guitar.size(); pos += block)
     {
         const int n = (int) std::min<size_t> (block, guitar.size() - pos);
         engine.process (guitar.data() + pos, l.data() + pos, r.data() + pos, n);
 
-        // 150 ms after each note starts, the string should be at its pitch.
-        const size_t checkAt = (size_t) ((checked * 0.8f + 0.15f) * sr);
-        if (checked < 6 && pos + (size_t) n > checkAt)
+        // Pick-to-pluck delay for each note.
+        if (engine.getLastPluckSample() != lastSeenPluck)
         {
-            const float expected = (float) sr / (float) (int) (sr / notes[checked]);
+            lastSeenPluck = engine.getLastPluckSample();
+            const double noteStart = std::round (lastSeenPluck / (0.8 * sr)) * 0.8 * sr;
+            const double ms = (lastSeenPluck - noteStart) * 1000.0 / sr;
+            std::printf ("pluck at %.3f s, %.1f ms after the pick\n", lastSeenPluck / (double) sr, ms);
+            if (ms > 6.0) ++latencyFails;
+        }
+
+        // 40 ms and 150 ms after each note starts, the string should be at its pitch.
+        const int noteIdx = checked / 2;
+        const float offset = (checked % 2 == 0) ? 0.04f : 0.15f;
+        const size_t checkAt = (size_t) ((noteIdx * 0.8f + offset) * sr);
+        if (noteIdx < 6 && pos + (size_t) n > checkAt)
+        {
+            const float expected = (float) sr / (float) (int) (sr / notes[noteIdx]);
             const float got = engine.getPlayedFrequency();
             const float cents = 1200.0f * std::log2 (got / expected);
-            std::printf ("note %d: expected %.1f Hz, string at %.1f Hz (%+.1f cents)\n", checked, expected, got, cents);
+            std::printf ("note %d @%3.0f ms: expected %.1f Hz, string at %.1f Hz (%+.1f cents)\n",
+                         noteIdx, offset * 1000.0f, expected, got, cents);
             if (! (std::fabs (cents) < 15.0f)) ++pitchFails;
             ++checked;
         }
@@ -157,6 +172,11 @@ int main (int argc, char** argv)
     if (rms < 1e-4)
     {
         std::printf ("FAIL: output is silent\n");
+        return 1;
+    }
+    if (latencyFails > 0)
+    {
+        std::printf ("FAIL: %d plucks later than 6 ms\n", latencyFails);
         return 1;
     }
     if (pitchFails > 0)
